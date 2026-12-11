@@ -28,7 +28,7 @@ function loadJson(name, set) {
 }
 function loadExtras() {
   loadJson('etf', j => { if (Number.isFinite(j.lastDay)) etf = j; });
-  loadJson('fng', j => { if (j.cg && Number.isFinite(j.cg.value)) fng = j; });
+  loadJson('fng', j => { const okv = o => o && Number.isFinite(o.value); if (okv(j.alt) || okv(j.cg)) fng = j; });
   loadJson('rainbow', j => { if (j.band && j.index) rbw = j; });
   loadJson('liq', j => { if (Number.isFinite(j.longs5)) liq = j; });
 }
@@ -129,12 +129,17 @@ export function render() {
   const lnk = (href, txt) => `<a class="text-[#38bdf8] underline" href="${href}" target="_blank" rel="noopener noreferrer">${txt}</a>`;
   const noData = t => `<div class="card"><h2 class="font-semibold">${t}</h2><p class="label">Sin datos todavía: los rellena el proceso diario de GitHub.</p></div>`;
 
-  const cgf = fng && fng.cg;
-  const fngCard = cgf ? `<div class="card"><div class="flex flex-wrap items-baseline justify-between gap-x-2"><h2 class="font-semibold">Fear &amp; Greed</h2><span class="label">${cgf.asOf || ''}</span></div>
-      ${gaugeSvg(cgf.value)}
-      <div class="text-center"><b style="color:${fngColor(cgf.value)}">${FNG_ES[cgf.label] || cgf.label || ''}</b>${cgf.streak ? ` · ${cgf.streak} días seguidos` : ''}</div>
-      <div class="num mt-2 grid grid-cols-3 gap-2 text-center text-xs">${[['Ayer', cgf.yesterday], ['1 semana', cgf.lastWeek], ['1 mes', cgf.lastMonth]].map(([k, v]) => `<div><div class="label">${k}</div><b style="color:${v == null ? '#94a3b8' : fngColor(v)}">${v == null ? '—' : v}</b></div>`).join('')}</div>
-      <div class="label mt-2">Índice de CoinGecko · ${lnk('https://www.coingecko.com/en/charts/fear-and-greed-index', 'ver gráfico en CoinGecko')}</div></div>` : noData('Fear & Greed');
+  // Fear & Greed: principal = alternative.me (si todavía no hay datos de esa fuente, se usa CoinGecko hasta la próxima actualización)
+  const okv = o => o && Number.isFinite(o.value);
+  const fm = fng && (okv(fng.alt) ? fng.alt : okv(fng.cg) ? fng.cg : null);
+  const fnum = o => (okv(o) ? `<b class="num" style="color:${fngColor(o.value)}">${o.value}</b>` : '<span class="num">—</span>');
+  const fngCard = fm ? `<div class="card"><div class="flex flex-wrap items-baseline justify-between gap-x-2"><h2 class="font-semibold">Fear &amp; Greed</h2><span class="label">${fm.asOf || ''}</span></div>
+      ${gaugeSvg(fm.value)}
+      <div class="text-center"><b style="color:${fngColor(fm.value)}">${FNG_ES[fm.label] || fm.label || ''}</b>${fm.streak ? ` · ${fm.streak} días seguidos` : ''}</div>
+      <div class="num mt-2 grid grid-cols-3 gap-2 text-center text-xs">${[['Ayer', fm.yesterday], ['1 semana', fm.lastWeek], ['1 mes', fm.lastMonth]].map(([k, v]) => `<div><div class="label">${k}</div><b style="color:${v == null ? '#94a3b8' : fngColor(v)}">${v == null ? '—' : v}</b></div>`).join('')}</div>
+      <div class="label mt-2">Índice de CoinGecko · ${lnk('https://www.coingecko.com/en/charts/fear-and-greed-index', 'ver gráfico en CoinGecko')} · ${fnum(fng.cg)}</div>
+      <div class="label mt-1">Índice de CoinMarketCap · ${lnk('https://coinmarketcap.com/charts/fear-and-greed-index/', 'ver gráfico en CoinMarketCap')} · ${fnum(fng.cmc)}</div>
+      <div class="label mt-1">Gráfico y comparativas: ${okv(fng.alt) ? lnk('https://alternative.me/crypto/fear-and-greed-index/', 'alternative.me') : `${lnk('https://alternative.me/crypto/fear-and-greed-index/', 'alternative.me')} (pendiente de la próxima actualización; mientras tanto se muestra CoinGecko)`}</div></div>` : noData('Fear & Greed');
 
   const rbwCard = rbw ? `<div class="card"><div class="flex flex-wrap items-baseline justify-between gap-x-2"><h2 class="font-semibold">Rainbow Chart</h2><span class="label">${rbw.asOf || ''}</span></div>
       <div class="relative mt-6"><div class="absolute text-xs" style="left:${((rbw.index - 0.5) / 9 * 100).toFixed(2)}%;top:-18px;transform:translateX(-50%);color:${RBW[rbw.index - 1][2]}">▼</div>
@@ -190,7 +195,7 @@ export function render() {
     ${card('Flujos netos de ETFs de Bitcoin', 'Gráfico de Axel Adler Jr, incrustado desde su web.', `
       <iframe src="${ETF_EMBED}" width="100%" height="640" style="border:0" loading="lazy" title="Bitcoin ETF Flows"></iframe>
       <p class="label mt-2">Fuente: <a class="text-[#38bdf8] underline" href="${ETF_URL}" target="_blank" rel="noopener noreferrer">Bitcoin ETF Flows</a> (axeladlerjr.com).</p>`)}
-    <p class="label">Datos on-chain: Bitview (bitview.space), licencia CC BY 4.0. Gráficos ETF y Rainbow, y liquidaciones de Hyperliquid: axeladlerjr.com. Fear & Greed: CoinGecko. MVRV, media de 200 semanas y RSI se calculan localmente.</p>`;
+    <p class="label">Datos on-chain: Bitview (bitview.space), licencia CC BY 4.0. Gráficos ETF y Rainbow, y liquidaciones de Hyperliquid: axeladlerjr.com. Fear & Greed: alternative.me (con CoinGecko y CoinMarketCap como referencia). MVRV, media de 200 semanas y RSI se calculan localmente.</p>`;
 
   bindSpirals(root);
   root.querySelectorAll('[data-mrange]').forEach(el => (el.onclick = () => { range = el.dataset.mrange; render(); }));
