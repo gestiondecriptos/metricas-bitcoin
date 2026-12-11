@@ -25,4 +25,3 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-
 .badge.live { color: var(--neon); border-color: rgba(34,197,94,.5); }
 .badge.mock { color: var(--amber); border-color: rgba(251,191,36,.5); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-```[cite: 3, 4]
