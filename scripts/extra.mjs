@@ -1,5 +1,5 @@
 // Datos extra de Métricas, leídos en GitHub Actions (el navegador no puede leer estas webs por CORS):
-//  · Fear & Greed de CoinGecko (valor actual + histórico propio acumulado)
+//  · Fear & Greed: fuente principal alternative.me (valor, ayer, semana, mes, racha, histórico) + número de CoinGecko y de CoinMarketCap como referencia
 //  · Rainbow Chart de Axel Adler Jr · Liquidaciones de Hyperliquid (mapa de Axel Adler Jr)
 // Cada bloque es independiente: si uno falla se deja su archivo como está y no se da error.
 import fs from 'node:fs';
@@ -21,7 +21,7 @@ const money = s => {                                   // "−$86.7M" → -86700
 };
 const isoDay = s => new Date(Date.parse(s + ' UTC')).toISOString().slice(0, 10);
 
-/* ---------- Fear & Greed (CoinGecko) ---------- */
+/* ---------- Fear & Greed: CoinGecko (solo el número y su etiqueta) ---------- */
 export function parseFng(html) {
   const t = clean(html);
   const head = new RegExp(`Fear & Greed:\\s*(${LAB})\\s*\\((\\d{1,3})\\)`).exec(t);
@@ -46,6 +46,33 @@ export function parseGlobalFng(json) {                  // respaldo: /global de 
   };
   walk(json);
   return found == null ? null : { value: Math.round(found), label: labelOf(found), streak: null };
+}
+
+/* ---------- Fear & Greed: alternative.me (fuente principal) ---------- */
+export function parseAltFng(json) {
+  const arr = json && Array.isArray(json.data) ? json.data : null;
+  if (!arr) return null;
+  const rows = arr
+    .map(x => ({ v: parseInt(x.value, 10), c: x.value_classification, t: Number(x.timestamp) * 1000 }))
+    .filter(x => Number.isFinite(x.v) && x.v >= 0 && x.v <= 100 && Number.isFinite(x.t))
+    .sort((a, b) => b.t - a.t);                          // más reciente primero
+  if (!rows.length) return null;
+  const day = r => new Date(r.t).toISOString().slice(0, 10);
+  let streak = 0;
+  while (streak < rows.length && rows[streak].c === rows[0].c) streak++;
+  const at = n => (rows[n] ? rows[n].v : null);
+  return {
+    value: rows[0].v, label: rows[0].c || labelOf(rows[0].v), streak: streak >= rows.length ? null : streak,
+    yesterday: at(1), lastWeek: at(7), lastMonth: at(30), asOf: day(rows[0]),
+    rows: rows.map(r => [day(r), r.v]),
+  };
+}
+
+/* ---------- Fear & Greed: CoinMarketCap (solo el número; sale en el pie de cada página de CMC como «Fear & Greed: 4/100») ---------- */
+export function parseCmcFng(html) {
+  const m = /Fear & Greed:?\s*(\d{1,3})\s*\/\s*100/.exec(clean(html));
+  const value = m ? +m[1] : null;
+  return value == null || value > 100 ? null : { value };
 }
 
 /* ---------- Rainbow Chart (Axel Adler Jr) ---------- */
@@ -92,21 +119,25 @@ const save = (f, o) => fs.writeFileSync(f, JSON.stringify(o) + '\n');
 
 async function runFng() {
   const prev = readJson('data/fng.json') || {};
-  let cg = null;
-  try { cg = parseFng(await get('https://www.coingecko.com/en/charts/fear-and-greed-index')); } catch (e) { console.log('F&G página:', e.message); }
-  if (!cg) { try { cg = parseGlobalFng(await get('https://api.coingecko.com/api/v3/global', true)); } catch (e) { console.log('F&G /global:', e.message); } }
-  if (!cg && !prev.cg) { console.log('F&G: sin datos, no se escribe nada.'); return; }
-  const today = new Date().toISOString().slice(0, 10), ago = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  let alt = null, cg = null, cmc = null;
+  try { alt = parseAltFng(await get('https://api.alternative.me/fng/?limit=60&format=json', true)); } catch (e) { console.log('F&G alternative.me:', e.message); }
+  try { cg = parseFng(await get('https://www.coingecko.com/en/charts/fear-and-greed-index')); } catch (e) { console.log('F&G CoinGecko página:', e.message); }
+  if (!cg) { try { cg = parseGlobalFng(await get('https://api.coingecko.com/api/v3/global', true)); } catch (e) { console.log('F&G CoinGecko /global:', e.message); } }
+  try { cmc = parseCmcFng(await get('https://coinmarketcap.com/charts/fear-and-greed-index/')); } catch (e) { console.log('F&G CoinMarketCap:', e.message); }
+  if (!alt && !cg && !cmc) { console.log('F&G: sin datos nuevos, se deja el archivo como está.'); return; }
+  const today = new Date().toISOString().slice(0, 10);
   const hist = prev.hist || [];
-  const seed = (d, v) => { if (v != null && !hist.some(x => x[0] === d)) hist.push([d, v]); };
-  if (cg) {
-    seed(ago(1), cg.yesterday); seed(ago(7), cg.lastWeek); seed(ago(30), cg.lastMonth);
-    const i = hist.findIndex(x => x[0] === today);
-    if (i >= 0) hist[i][1] = cg.value; else hist.push([today, cg.value]);
-  }
+  if (alt) for (const [d, v] of alt.rows) { const i = hist.findIndex(x => x[0] === d); if (i >= 0) hist[i][1] = v; else hist.push([d, v]); }
   hist.sort((p, q) => (p[0] < q[0] ? -1 : 1));
-  save('data/fng.json', { updated: new Date().toISOString(), cg: cg ? { ...cg, asOf: today } : prev.cg, hist });
-  console.log('F&G guardado:', cg, '· histórico propio:', hist.length);
+  const { rows, ...altData } = alt || {};
+  save('data/fng.json', {
+    updated: new Date().toISOString(),
+    alt: alt ? altData : prev.alt,
+    cg: cg ? { value: cg.value, label: cg.label, asOf: today } : prev.cg,
+    cmc: cmc ? { value: cmc.value, asOf: today } : prev.cmc,
+    hist,
+  });
+  console.log('F&G guardado · alternative.me:', alt && alt.value, '· CoinGecko:', cg && cg.value, '· CoinMarketCap:', cmc && cmc.value, '· histórico:', hist.length);
 }
 async function runPage(url, parse, file, name) {
   try {
